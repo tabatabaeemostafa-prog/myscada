@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "simulatorName": "RTU-001-Simulator",
+  "bindAddress": "127.0.0.1",
+  "tcpPort": 2404,
+  "addressRanges": {
+    "digital": {
+      "commonAddress": 1,
+      "startIoa": 1001,
+      "endIoa": 1999
+    },
+    "analog": {
+      "commonAddress": 1,
+      "startIoa": 2001,
+      "endIoa": 2999
+    }
+  },
+  "scenario": {
+    "enabled": false,
+    "intervalMs": 1000
+  },
+  "signals": [
+    {
+      "signalId": "RTU-001.FEEDER-01.BREAKER.STATUS",
+      "displayName": "Feeder 01 Breaker Status",
+      "kind": "digital",
+      "commonAddress": 1,
+      "ioa": 1001,
+      "typeId": 30,
+      "initialValue": false,
+      "quality": "good",
+      "enabled": true
+    },
+    {
+      "signalId": "RTU-001.FEEDER-01.CURRENT_A",
+      "displayName": "Feeder 01 Current A",
+      "kind": "analog",
+      "commonAddress": 1,
+      "ioa": 2001,
+      "typeId": 36,
+      "initialValue": 0.0,
+      "minValue": 0.0,
+      "maxValue": 1000.0,
+      "decimals": 2,
+      "quality": "good",
+      "enabled": true
+    }
+  ]
+}

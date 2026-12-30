@@ -7,11 +7,26 @@
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
+    <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- GUI for the RTU Simulator only (see docs/decisions/ADR-0003-simulator-gui-and-file-storage.md). -->
+    <PackageReference Include="Avalonia" Version="11.3.24" />
+    <PackageReference Include="Avalonia.Desktop" Version="11.3.24" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.24" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="11.3.24" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Scada.Simulator.Gui.Tests" />
+  </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Scada.Core\Scada.Core.csproj" />
     <ProjectReference Include="..\Scada.Protocol.Iec104\Scada.Protocol.Iec104.csproj" />
+    <ProjectReference Include="..\Scada.Simulator\Scada.Simulator.csproj" />
   </ItemGroup>
 
 </Project>

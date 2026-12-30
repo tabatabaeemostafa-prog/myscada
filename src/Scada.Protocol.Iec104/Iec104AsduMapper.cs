@@ -94,7 +94,72 @@ public static class Iec104AsduMapper
         ArgumentNullException.ThrowIfNull(alParams);
         ArgumentNullException.ThrowIfNull(point);
 
+        InformationObject informationObject = CreateInformationObject(point, value, quality, sourceTimestamp);
+        var asdu = new ASDU(alParams, cot, isTest: false, isNegative: false, originatorAddress, point.CommonAddress, isSequence: false);
+        if (!asdu.AddInformationObject(informationObject))
+            throw new InvalidOperationException("The IEC 104 library refused to add the information object to the ASDU.");
+
+        return asdu;
+    }
+
+    /// <summary>
+    /// Builds one ASDU holding as many objects from <paramref name="items"/> starting at <paramref name="startIndex"/>
+    /// as fit into the ASDU payload (all items must share the same common address and TypeID).
+    /// Spontaneous single-object ASDUs and chunked general-interrogation ASDUs both go through this helper.
+    /// </summary>
+    public static ASDU CreateStationAsdu(
+        ApplicationLayerParameters alParams,
+        int commonAddress,
+        IReadOnlyList<StationSignalValue> items,
+        int startIndex,
+        CauseOfTransmission cot,
+        out int objectsAdded)
+    {
+        ArgumentNullException.ThrowIfNull(alParams);
+        ArgumentNullException.ThrowIfNull(items);
+        objectsAdded = 0;
+
+        if (startIndex < 0 || startIndex >= items.Count)
+            throw new ArgumentOutOfRangeException(nameof(startIndex), startIndex, "Start index must refer to an item in the list.");
+        if (commonAddress is < 1 or > 65535)
+            throw new ArgumentOutOfRangeException(nameof(commonAddress), commonAddress, "Common address must be between 1 and 65535.");
+
+        int expectedTypeId = (items[startIndex] ?? throw new ArgumentException("Station signal item must not be null.", nameof(items))).Point.TypeId;
+        var asdu = new ASDU(alParams, cot, isTest: false, isNegative: false, oa: 0, commonAddress, isSequence: false);
+        for (int index = startIndex; index < items.Count; index++)
+        {
+            StationSignalValue item = items[index] ?? throw new ArgumentException("Station signal item must not be null.", nameof(items));
+            if (item.Point.CommonAddress != commonAddress)
+                throw new ArgumentException("All station signal items in one ASDU must share the same common address.", nameof(items));
+            if (item.Point.TypeId != expectedTypeId)
+                throw new ArgumentException("All station signal items in one ASDU must share the same TypeID.", nameof(items));
+
+            InformationObject informationObject = CreateInformationObject(item.Point, item.Value, item.Quality, item.SourceTimestamp);
+            if (!asdu.AddInformationObject(informationObject))
+            {
+                if (objectsAdded == 0)
+                    throw new InvalidOperationException("The IEC 104 library refused to add even one information object to a fresh ASDU.");
+                break;
+            }
+
+            objectsAdded++;
+        }
+
+        return asdu;
+    }
+
+    private static InformationObject CreateInformationObject(
+        PointConfiguration point,
+        SignalValue value,
+        SignalQuality quality,
+        DateTimeOffset sourceTimestamp)
+    {
+        ArgumentNullException.ThrowIfNull(point);
+
         TypeID expectedType = ExpectedTypeId(point);
+        if (expectedType == (TypeID)(-1))
+            throw new ArgumentException("Point must be TypeId 30/Digital or TypeId 36/Analog.", nameof(point));
+
         if (value.Type != point.ValueType)
         {
             throw new ArgumentException(
@@ -111,26 +176,15 @@ public static class Iec104AsduMapper
         QualityDescriptor descriptor = ToQualityDescriptor(quality);
         CP56Time2a timestamp = EncodeTimestamp(sourceTimestamp);
 
-        InformationObject informationObject;
         if (expectedType == TypeID.M_SP_TB_1)
-        {
-            informationObject = new SinglePointWithCP56Time2a(point.InformationObjectAddress, value.Digital, descriptor, timestamp);
-        }
-        else
-        {
-            // IEC 104 TypeID 36 carries a 32-bit short float; a finite double outside the float range would be
-            // encoded as +/-Infinity and rejected by the decoder on the other side, silently losing the signal.
-            if (!double.IsFinite(value.Analog) || !float.IsFinite((float)value.Analog))
-                throw new ArgumentException("Analog value must be a finite number representable as an IEC 104 short float.", nameof(value));
+            return new SinglePointWithCP56Time2a(point.InformationObjectAddress, value.Digital, descriptor, timestamp);
 
-            informationObject = new MeasuredValueShortWithCP56Time2a(point.InformationObjectAddress, (float)value.Analog, descriptor, timestamp);
-        }
+        // IEC 104 TypeID 36 carries a 32-bit short float; a finite double outside the float range would be
+        // encoded as +/-Infinity and rejected by the decoder on the other side, silently losing the signal.
+        if (!double.IsFinite(value.Analog) || !float.IsFinite((float)value.Analog))
+            throw new ArgumentException("Analog value must be a finite number representable as an IEC 104 short float.", nameof(value));
 
-        var asdu = new ASDU(alParams, cot, isTest: false, isNegative: false, originatorAddress, point.CommonAddress, isSequence: false);
-        if (!asdu.AddInformationObject(informationObject))
-            throw new InvalidOperationException("The IEC 104 library refused to add the information object to the ASDU.");
-
-        return asdu;
+        return new MeasuredValueShortWithCP56Time2a(point.InformationObjectAddress, (float)value.Analog, descriptor, timestamp);
     }
 
     /// <summary>Maps IEC 104 quality descriptor bits onto <see cref="SignalQuality"/>.</summary>

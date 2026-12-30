@@ -15,6 +15,10 @@ coverage/
 .env
 .env.*
 
+# RTU Simulator runtime state (latest state + atomic-write backup/temp files)
+state/
+*.tmp-*
+
 # OS/editor files
 .DS_Store
 Thumbs.db

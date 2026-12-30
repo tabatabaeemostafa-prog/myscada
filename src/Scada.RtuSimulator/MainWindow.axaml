@@ -1,0 +1,193 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Scada.RtuSimulator.MainWindow"
+        Title="RTU Simulator - IEC 60870-5-104"
+        Width="1480"
+        Height="900"
+        MinWidth="1150"
+        MinHeight="720">
+  <Grid RowDefinitions="Auto,Auto,*,190" Margin="8" RowSpacing="6">
+
+    <!-- Status panel -->
+    <Border Grid.Row="0" BorderBrush="#B8C0C8" BorderThickness="1" CornerRadius="4" Padding="8">
+      <StackPanel Spacing="4">
+        <WrapPanel>
+          <TextBlock Text="Simulator: " FontWeight="SemiBold" />
+          <TextBlock x:Name="SimulatorNameText" Text="{Binding SimulatorNameText}" Margin="0,0,18,0" />
+          <TextBlock Text="State: " FontWeight="SemiBold" />
+          <TextBlock x:Name="RunningStatusText" Text="{Binding RunningText}" Margin="0,0,18,0" />
+          <TextBlock Text="TCP Port: " FontWeight="SemiBold" />
+          <TextBlock x:Name="TcpPortText" Text="{Binding TcpPortText}" Margin="0,0,18,0" />
+          <TextBlock x:Name="Iec104StateText" Text="{Binding Iec104StateText}" Margin="0,0,18,0" />
+          <TextBlock Text="Connected Clients: " FontWeight="SemiBold" />
+          <TextBlock x:Name="ConnectedClientsText" Text="{Binding ConnectedClientsText}" Margin="0,0,18,0" />
+          <TextBlock Text="GI Count: " FontWeight="SemiBold" />
+          <TextBlock Text="{Binding InterrogationCountText}" />
+        </WrapPanel>
+        <WrapPanel>
+          <TextBlock Text="Active Signals: " FontWeight="SemiBold" />
+          <TextBlock x:Name="ActiveSignalsText" Text="{Binding ActiveSignalsText}" Margin="0,0,18,0" />
+          <TextBlock Text="Digital: " FontWeight="SemiBold" />
+          <TextBlock x:Name="DigitalCountText" Text="{Binding DigitalCountText}" Margin="0,0,18,0" />
+          <TextBlock Text="Analog: " FontWeight="SemiBold" />
+          <TextBlock x:Name="AnalogCountText" Text="{Binding AnalogCountText}" Margin="0,0,18,0" />
+          <TextBlock x:Name="SignalSummaryText" Text="{Binding SignalSummaryText}" Margin="0,0,18,0" />
+          <TextBlock Text="Last Save: " FontWeight="SemiBold" />
+          <TextBlock x:Name="LastSaveText" Text="{Binding LastSaveText}" Margin="0,0,18,0" />
+        </WrapPanel>
+        <WrapPanel>
+          <TextBlock Text="Last Change: " FontWeight="SemiBold" />
+          <TextBlock x:Name="LastChangeText" Text="{Binding LastChangeText}" TextWrapping="Wrap" />
+        </WrapPanel>
+        <WrapPanel>
+          <TextBlock Text="Last Error: " FontWeight="SemiBold" />
+          <TextBlock x:Name="LastErrorText" Text="{Binding LastErrorText}" Foreground="#B00020" TextWrapping="Wrap" />
+        </WrapPanel>
+        <WrapPanel>
+          <TextBlock Text="Config: " FontWeight="SemiBold" />
+          <TextBlock x:Name="ConfigPathText" Text="{Binding ConfigPathText}" Margin="0,0,18,0" />
+          <TextBlock Text="State: " FontWeight="SemiBold" />
+          <TextBlock x:Name="StatePathText" Text="{Binding StatePathText}" />
+        </WrapPanel>
+      </StackPanel>
+    </Border>
+
+    <!-- Toolbar -->
+    <WrapPanel Grid.Row="1" Orientation="Horizontal">
+      <Button x:Name="StartButton" Content="Start" Command="{Binding StartCommand}" Margin="0,0,6,0" />
+      <Button x:Name="StopButton" Content="Stop" Command="{Binding StopCommand}" Margin="0,0,6,0" />
+      <Button x:Name="SaveButton" Content="Save" Command="{Binding SaveCommand}" Margin="0,0,6,0" />
+      <Button x:Name="ReloadButton" Content="Reload" Command="{Binding ReloadCommand}" Margin="0,0,18,0" />
+      <TextBlock Text="Search: " VerticalAlignment="Center" />
+      <TextBox x:Name="SearchBox" Text="{Binding SearchText, Mode=TwoWay}" Width="240" Watermark="SignalId, Name, IOA, Value, Quality..." Margin="0,0,12,0" />
+      <TextBlock Text="Kind: " VerticalAlignment="Center" />
+      <ComboBox x:Name="KindFilterBox" ItemsSource="{Binding KindFilterOptions}" SelectedItem="{Binding KindFilter, Mode=TwoWay}" Width="110" Margin="0,0,12,0" />
+      <TextBlock x:Name="FilteredCountText" Text="{Binding FilteredCountText}" VerticalAlignment="Center" />
+    </WrapPanel>
+
+    <!-- Signal list + detail/edit panel -->
+    <Grid Grid.Row="2" ColumnDefinitions="3*,2*" ColumnSpacing="8">
+      <Border Grid.Column="0" BorderBrush="#B8C0C8" BorderThickness="1" CornerRadius="4" Padding="4">
+        <Grid RowDefinitions="Auto,*" RowSpacing="4">
+          <ScrollViewer Grid.Row="0" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+            <Grid ColumnDefinitions="210,150,55,110,110,40,55,50,60,140,140,140" ColumnSpacing="4" Margin="4,0">
+              <TextBlock Grid.Column="0" Text="SignalId" FontWeight="SemiBold" />
+              <TextBlock Grid.Column="1" Text="Display Name" FontWeight="SemiBold" />
+              <TextBlock Grid.Column="2" Text="Kind" FontWeight="SemiBold" />
+              <TextBlock Grid.Column="3" Text="Value" FontWeight="SemiBold" />
+              <TextBlock Grid.Column="4" Text="Quality" FontWeight="SemiBold" />
+              <TextBlock Grid.Column="5" Text="CA" FontWeight="SemiBold" />
+              <TextBlock Grid.Column="6" Text="IOA" FontWeight="SemiBold" />
+              <TextBlock Grid.Column="7" Text="TypeId" FontWeight="SemiBold" />
+              <TextBlock Grid.Column="8" Text="Enabled" FontWeight="SemiBold" />
+              <TextBlock Grid.Column="9" Text="Source Time (UTC)" FontWeight="SemiBold" />
+              <TextBlock Grid.Column="10" Text="Updated Time (UTC)" FontWeight="SemiBold" />
+              <TextBlock Grid.Column="11" Text="Last Change (UTC)" FontWeight="SemiBold" />
+            </Grid>
+          </ScrollViewer>
+          <ListBox x:Name="SignalList"
+                   Grid.Row="1"
+                   ItemsSource="{Binding FilteredSignals}"
+                   SelectedItem="{Binding SelectedSignal, Mode=TwoWay}"
+                   ScrollViewer.HorizontalScrollBarVisibility="Auto">
+            <ListBox.ItemTemplate>
+              <DataTemplate>
+                <Grid ColumnDefinitions="210,150,55,110,110,40,55,50,60,140,140,140" ColumnSpacing="4">
+                  <TextBlock Grid.Column="0" Text="{Binding SignalId}" />
+                  <TextBlock Grid.Column="1" Text="{Binding DisplayName}" />
+                  <TextBlock Grid.Column="2" Text="{Binding KindText}" />
+                  <TextBlock Grid.Column="3" Text="{Binding ValueText}" />
+                  <TextBlock Grid.Column="4" Text="{Binding QualityName}" />
+                  <TextBlock Grid.Column="5" Text="{Binding CommonAddress}" />
+                  <TextBlock Grid.Column="6" Text="{Binding Ioa}" />
+                  <TextBlock Grid.Column="7" Text="{Binding TypeId}" />
+                  <TextBlock Grid.Column="8" Text="{Binding EnabledText}" />
+                  <TextBlock Grid.Column="9" Text="{Binding SourceTimestampText}" />
+                  <TextBlock Grid.Column="10" Text="{Binding UpdatedTimestampText}" />
+                  <TextBlock Grid.Column="11" Text="{Binding LastChangedText}" />
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </Grid>
+      </Border>
+
+      <Border Grid.Column="1" BorderBrush="#B8C0C8" BorderThickness="1" CornerRadius="4" Padding="8">
+        <ScrollViewer>
+          <StackPanel Spacing="6">
+            <TextBlock Text="Signal Details" FontSize="15" FontWeight="SemiBold" />
+            <Grid ColumnDefinitions="150,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="2">
+              <TextBlock Grid.Row="0" Grid.Column="0" Text="SignalId:" FontWeight="SemiBold" />
+              <TextBlock x:Name="DetailSignalIdText" Grid.Row="0" Grid.Column="1" Text="{Binding SelectedSignal.SignalId}" />
+              <TextBlock Grid.Row="1" Grid.Column="0" Text="Display Name:" FontWeight="SemiBold" />
+              <TextBlock x:Name="DetailDisplayNameText" Grid.Row="1" Grid.Column="1" Text="{Binding SelectedSignal.DisplayName}" />
+              <TextBlock Grid.Row="2" Grid.Column="0" Text="Kind:" FontWeight="SemiBold" />
+              <TextBlock x:Name="DetailKindText" Grid.Row="2" Grid.Column="1" Text="{Binding SelectedSignal.KindText}" />
+              <TextBlock Grid.Row="3" Grid.Column="0" Text="Value:" FontWeight="SemiBold" />
+              <TextBlock x:Name="DetailValueText" Grid.Row="3" Grid.Column="1" Text="{Binding SelectedSignal.ValueText}" />
+              <TextBlock Grid.Row="4" Grid.Column="0" Text="Quality:" FontWeight="SemiBold" />
+              <TextBlock x:Name="DetailQualityText" Grid.Row="4" Grid.Column="1" Text="{Binding SelectedSignal.QualityName}" />
+              <TextBlock Grid.Row="5" Grid.Column="0" Text="Source Timestamp:" FontWeight="SemiBold" />
+              <TextBlock Grid.Row="5" Grid.Column="1" Text="{Binding SelectedSignal.SourceTimestampText}" />
+              <TextBlock Grid.Row="6" Grid.Column="0" Text="Simulator Timestamp:" FontWeight="SemiBold" />
+              <TextBlock Grid.Row="6" Grid.Column="1" Text="{Binding SelectedSignal.UpdatedTimestampText}" />
+              <TextBlock Grid.Row="7" Grid.Column="0" Text="Last Changed:" FontWeight="SemiBold" />
+              <TextBlock Grid.Row="7" Grid.Column="1" Text="{Binding SelectedSignal.LastChangedText}" />
+              <TextBlock Grid.Row="8" Grid.Column="0" Text="Common Address:" FontWeight="SemiBold" />
+              <TextBlock Grid.Row="8" Grid.Column="1" Text="{Binding SelectedSignal.CommonAddress}" />
+              <TextBlock Grid.Row="9" Grid.Column="0" Text="IOA:" FontWeight="SemiBold" />
+              <TextBlock Grid.Row="9" Grid.Column="1" Text="{Binding SelectedSignal.Ioa}" />
+              <TextBlock Grid.Row="10" Grid.Column="0" Text="TypeId:" FontWeight="SemiBold" />
+              <TextBlock Grid.Row="10" Grid.Column="1" Text="{Binding SelectedSignal.TypeId}" />
+              <TextBlock Grid.Row="11" Grid.Column="0" Text="Enabled:" FontWeight="SemiBold" />
+              <TextBlock Grid.Row="11" Grid.Column="1" Text="{Binding SelectedSignal.EnabledText}" />
+            </Grid>
+
+            <Separator />
+            <TextBlock Text="Edit Selected Signal" FontSize="15" FontWeight="SemiBold" />
+
+            <StackPanel x:Name="DigitalEditorPanel" Orientation="Vertical" Spacing="4" IsVisible="{Binding IsDigitalSelected}">
+              <TextBlock Text="Digital value (OPEN = false, CLOSED = true):" />
+              <ComboBox x:Name="DigitalEditor" ItemsSource="{Binding DigitalOptions}" SelectedItem="{Binding SelectedDigitalOption, Mode=TwoWay}" Width="240" HorizontalAlignment="Left" />
+            </StackPanel>
+
+            <StackPanel x:Name="AnalogEditorPanel" Orientation="Vertical" Spacing="4" IsVisible="{Binding IsAnalogSelected}">
+              <TextBlock Text="Analog value:" />
+              <TextBox x:Name="AnalogEditor" Text="{Binding AnalogInput, Mode=TwoWay}" Width="240" HorizontalAlignment="Left" />
+            </StackPanel>
+
+            <StackPanel Orientation="Vertical" Spacing="4">
+              <TextBlock Text="Quality:" />
+              <ComboBox x:Name="QualityEditor" ItemsSource="{Binding QualityOptions}" SelectedItem="{Binding SelectedQuality, Mode=TwoWay}" Width="240" HorizontalAlignment="Left" />
+            </StackPanel>
+
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Button x:Name="ApplyButton" Content="Apply" Command="{Binding ApplyCommand}" />
+              <Button x:Name="ResetButton" Content="Reset Selected" Command="{Binding ResetCommand}" />
+            </StackPanel>
+
+            <TextBlock x:Name="ValidationErrorText"
+                       Text="{Binding ValidationMessage}"
+                       Foreground="#B00020"
+                       TextWrapping="Wrap"
+                       IsVisible="{Binding HasValidationMessage}" />
+          </StackPanel>
+        </ScrollViewer>
+      </Border>
+    </Grid>
+
+    <!-- Bounded in-memory change/error log -->
+    <Border Grid.Row="3" BorderBrush="#B8C0C8" BorderThickness="1" CornerRadius="4" Padding="4">
+      <Grid RowDefinitions="Auto,*" RowSpacing="4">
+        <TextBlock Grid.Row="0" Text="Change / Error Log (in memory, latest 200 entries, not persisted)" FontWeight="SemiBold" Margin="4,0" />
+        <ListBox x:Name="ChangeLogList" Grid.Row="1" ItemsSource="{Binding LogEntries}">
+          <ListBox.ItemTemplate>
+            <DataTemplate>
+              <TextBlock Text="{Binding DisplayText}" />
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </Grid>
+    </Border>
+  </Grid>
+</Window>
