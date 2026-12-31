@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "endpoints": [
+    {
+      "endpointId": "RTU-001",
+      "host": "127.0.0.1",
+      "port": 2404,
+      "signals": [
+        {
+          "signalId": "RTU-001.FEEDER-01.BREAKER.STATUS",
+          "displayName": "Feeder 01 Breaker Status",
+          "expectedKind": "digital",
+          "commonAddress": 1,
+          "informationObjectAddress": 1001,
+          "acceptedTypeIds": [30],
+          "enabled": true
+        },
+        {
+          "signalId": "RTU-001.FEEDER-01.CURRENT_A",
+          "displayName": "Feeder 01 Current A",
+          "expectedKind": "analog",
+          "commonAddress": 1,
+          "informationObjectAddress": 2001,
+          "acceptedTypeIds": [ 36 ],
+          "enabled": true
+        },
+        {
+          "signalId": "RTU-001.FEEDER-01.CURRENT_MW",
+          "displayName": "Feeder 01 Current MW",
+          "expectedKind": "analog",
+          "commonAddress": 1,
+          "informationObjectAddress": 2002,
+          "acceptedTypeIds": [ 36 ],
+          "enabled": true
+
+        }
+      ]
+    }
+  ]
+}

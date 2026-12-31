@@ -44,8 +44,11 @@ public class CliArgumentsTests
     [InlineData(ProcessRunner.Simulator, "--port")]
     // Console client: invalid arguments
     [InlineData(ProcessRunner.Client, "--type bogus")]
-    [InlineData(ProcessRunner.Client, "--port 0")]
-    [InlineData(ProcessRunner.Client, "--port 70000")]
+    [InlineData(ProcessRunner.Client, "--host 127.0.0.1")]
+    [InlineData(ProcessRunner.Client, "--port 2404")]
+    [InlineData(ProcessRunner.Client, "--type digital")]
+    [InlineData(ProcessRunner.Client, "--ca 1")]
+    [InlineData(ProcessRunner.Client, "--ioa 1001")]
     [InlineData(ProcessRunner.Client, "--max-retries -1")]
     [InlineData(ProcessRunner.Client, "--connect-timeout-ms 0")]
     [InlineData(ProcessRunner.Client, "--gi-timeout-ms -5")]
@@ -53,6 +56,7 @@ public class CliArgumentsTests
     [InlineData(ProcessRunner.Client, "--unknown-flag")]
     [InlineData(ProcessRunner.Client, "--host")]
     [InlineData(ProcessRunner.Client, "--port")]
+    [InlineData(ProcessRunner.Client, "--config does-not-exist.json")]
     public async Task InvalidArguments_Exit64_AndWriteMessageToStderrOnly(string exe, string argumentLine)
     {
         using var work = new TempDir("cli-invalid");
@@ -74,6 +78,30 @@ public class CliArgumentsTests
         Assert.False(
             result.StdErr.Contains("Unhandled exception", StringComparison.Ordinal),
             $"{exe} {argumentLine}: printed an unhandled exception.{Environment.NewLine}{result.Describe()}");
+        Assert.Empty(work.Entries());
+    }
+
+    [Theory]
+    [InlineData("not json")]
+    [InlineData("{ \"schemaVersion\": 1 }")]
+    [InlineData("{ \"schemaVersion\": 1, \"endpoints\": [] }")]
+    [InlineData("{ \"schemaVersion\": 1, \"simulatorName\": \"x\", \"bindAddress\": \"127.0.0.1\", \"tcpPort\": 2404, \"signals\": [] }")]
+    public async Task Client_CorruptOrSimulatorConfig_Exits64_WithEmptyStdout(string json)
+    {
+        using var work = new TempDir("cli-corrupt-config");
+        using var configDir = new TempDir("cli-corrupt-config-file");
+        string configPath = Path.Combine(configDir.Path, "client.config.json");
+        File.WriteAllText(configPath, json);
+
+        await using var process = ProcessRunner.Start(ProcessRunner.Client, work.Path, "--config", configPath);
+        var result = await process.WaitForExitAsync(TimeSpan.FromSeconds(15));
+
+        Assert.True(
+            !result.TimedOut && result.ExitCode == 64,
+            $"expected exit code 64 for invalid client config.{Environment.NewLine}{result.Describe()}");
+        Assert.True(string.IsNullOrEmpty(result.StdOut), $"stdout must stay empty for invalid config, got:{Environment.NewLine}{result.StdOut}");
+        Assert.False(string.IsNullOrWhiteSpace(result.StdErr));
+        Assert.DoesNotContain("Unhandled exception", result.StdErr, StringComparison.Ordinal);
         Assert.Empty(work.Entries());
     }
 }

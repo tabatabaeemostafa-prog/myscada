@@ -1,6 +1,4 @@
 ﻿using System.Globalization;
-using System.Net;
-using System.Net.Sockets;
 using Scada.Core;
 using Scada.Protocol.Iec104;
 using ValueType = Scada.Core.ValueType;
@@ -16,27 +14,25 @@ internal static class Program
 
     private const string Usage =
         """
-        Scada.ConsoleClient - read-only IEC 60870-5-104 master for the phase-0 signal.
+        Scada.ConsoleClient - config-driven read-only IEC 60870-5-104 master for multiple endpoints and signals.
 
         Usage:
-          dotnet Scada.ConsoleClient.dll [options]
+          dotnet Scada.ConsoleClient.dll --config <path> [options]
 
         Options:
-          --host <ipv4>                 Server IPv4 address (default: 127.0.0.1)
-          --port <1..65535>             Server TCP port (default: 2404)
-          --type <digital|analog>       Point type (default: digital)
-          --ca <1..65535>               Common address (default: 1)
-          --ioa <0..65535>              Information object address (default: 1001)
+          --config <path>               Client configuration JSON (required; e.g. config/scada-client.config.json)
           --connect-timeout-ms <ms>     TCP connect/STARTDT timeout, > 0 (default: 3000)
           --gi-timeout-ms <ms>          General interrogation timeout, > 0 (default: 3000)
-          --max-retries <n>             Bounded reconnect attempts, >= 0 (default: 3)
+          --max-retries <n>             Bounded reconnect attempts per endpoint, >= 0 (default: 3)
           --retry-base-delay-ms <ms>    First backoff delay, > 0 (default: 500)
           --retry-max-delay-ms <ms>     Maximum backoff delay, >= base (default: 5000)
           --run-for-ms <ms>             Run duration, > 0; omit to run until Ctrl+C
           --help                        Show this help text and exit
 
+        Endpoint addresses, common addresses, information object addresses and signal types come only from the
+        client configuration file. --host, --port, --type, --ca and --ioa are not accepted.
         Stdout (machine-readable): SAMPLE|... and STATE|... lines only. Logs go to stderr.
-        Exit codes: 0 clean stop, 2 retries exhausted, 1 runtime error, 64 invalid arguments.
+        Exit codes: 0 clean stop, 2 retries exhausted, 1 runtime error, 64 invalid arguments/configuration.
         Security: Phase 0 has no TLS and no authentication; every received sample is unauthenticated. Use only on a trusted, isolated network.
         """;
 
@@ -60,36 +56,21 @@ internal static class Program
         }
 
         ClientArguments cli = parsed!;
-        PointConfiguration basePoint = PointCatalog.ForType(cli.Type);
-        PointConfiguration point = basePoint with
-        {
-            CommonAddress = cli.CommonAddress,
-            InformationObjectAddress = cli.InformationObjectAddress,
-        };
-
-        var options = new Iec104ConnectionOptions
-        {
-            Host = cli.Host,
-            Port = cli.Port,
-            Point = point,
-            ConnectTimeout = TimeSpan.FromMilliseconds(cli.ConnectTimeoutMs),
-            StartDtTimeout = TimeSpan.FromMilliseconds(cli.ConnectTimeoutMs),
-            GiTimeout = TimeSpan.FromMilliseconds(cli.GiTimeoutMs),
-            T3KeepAlive = TimeSpan.FromSeconds(20),
-            MaxRetries = cli.MaxRetries,
-            RetryBaseDelay = TimeSpan.FromMilliseconds(cli.RetryBaseDelayMs),
-            RetryMaxDelay = TimeSpan.FromMilliseconds(cli.RetryMaxDelayMs),
-            MaxQueuedSamples = 100,
-        };
-
+        ClientConfiguration configuration;
         try
         {
-            options.Validate();
+            using var configCts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            configuration = await ClientConfigJson.LoadAsync(cli.ConfigPath, configCts.Token).ConfigureAwait(false);
         }
-        catch (Exception ex)
+        catch (ClientConfigurationException ex)
         {
             stderr.WriteLine(ex.Message);
             stderr.WriteLine(Usage);
+            return ExitInvalidArguments;
+        }
+        catch (OperationCanceledException)
+        {
+            stderr.WriteLine("Timed out while reading client configuration.");
             return ExitInvalidArguments;
         }
 
@@ -107,10 +88,7 @@ internal static class Program
             }
         }
 
-        var log = new TextWriterPhase0Log(stderr);
-        var runner = new AcquisitionRunner(() => new Iec104ClientAdapter(options, log), options, log);
-        runner.StateChanged += (_, change) => WriteLine(ConsoleFormatter.FormatState(change.State, change.Attempt, change.Reason));
-        runner.SampleReceived += (_, sample) => WriteLine(ConsoleFormatter.FormatSample(sample));
+        var baseLog = new TextWriterPhase0Log(stderr);
 
         using var cts = new CancellationTokenSource();
         ConsoleCancelEventHandler cancelHandler = (_, e) =>
@@ -129,17 +107,58 @@ internal static class Program
         if (cli.RunForMs > 0)
             cts.CancelAfter(TimeSpan.FromMilliseconds(cli.RunForMs));
 
-        AcquisitionResult result;
+        var tasks = new List<Task<AcquisitionResult>>(configuration.Endpoints.Count);
         try
         {
-            result = await runner.RunAsync(cts.Token).ConfigureAwait(false);
+            foreach (ClientEndpointConfiguration endpoint in configuration.Endpoints)
+            {
+                Iec104ConnectionOptions options = BuildEndpointOptions(endpoint, cli);
+                var endpointLog = new EndpointPhase0Log(baseLog, endpoint.EndpointId);
+                int endpointConnected = 0;
+                var runner = new AcquisitionRunner(
+                    () => new Iec104EndpointClient(endpoint, options, endpointLog)
+                    {
+                        InterrogationReason = Volatile.Read(ref endpointConnected) != 0 ? "reconnect" : "initial_connect",
+                    },
+                    options,
+                    endpointLog);
+
+                var signalsById = new Dictionary<string, ClientSignalConfiguration>(StringComparer.Ordinal);
+                foreach (ClientSignalConfiguration signal in endpoint.Signals)
+                    signalsById[signal.SignalId] = signal;
+
+                string endpointId = endpoint.EndpointId;
+                runner.StateChanged += (_, change) =>
+                {
+                    if (change.State == CommunicationState.Connected)
+                        Volatile.Write(ref endpointConnected, 1);
+                    WriteLine(ConsoleFormatter.FormatClientState(endpointId, change.State, change.Attempt, change.Reason));
+                };
+                runner.SampleReceived += (_, sample) =>
+                {
+                    if (signalsById.TryGetValue(sample.SignalId.PointId, out ClientSignalConfiguration? signal))
+                        WriteLine(ConsoleFormatter.FormatClientSample(endpointId, signal, sample));
+                    else
+                        baseLog.Error("sample_format_failed", null, new Dictionary<string, object?>
+                        {
+                            ["endpoint_id"] = endpointId,
+                            ["signal_id"] = sample.SignalId.PointId,
+                            ["reason"] = "signal_missing_from_configuration",
+                        });
+                };
+
+                tasks.Add(RunEndpointAsync(runner, endpointLog, endpointId, cts.Token));
+            }
+
+            AcquisitionResult[] results = await Task.WhenAll(tasks).ConfigureAwait(false);
+            stdout.Flush();
+            return results.Any(r => r == AcquisitionResult.Failed) ? ExitRetriesExhausted : ExitOk;
         }
         catch (Exception ex)
         {
-            log.Error("client_fatal", ex, new Dictionary<string, object?>
+            baseLog.Error("client_fatal", ex, new Dictionary<string, object?>
             {
-                ["host"] = cli.Host,
-                ["port"] = cli.Port,
+                ["reason"] = "unhandled_client_exception",
                 ["error_type"] = ex.GetType().Name,
             });
             return ExitRuntimeError;
@@ -148,9 +167,68 @@ internal static class Program
         {
             Console.CancelKeyPress -= cancelHandler;
         }
+    }
 
-        stdout.Flush();
-        return result == AcquisitionResult.Failed ? ExitRetriesExhausted : ExitOk;
+    private static async Task<AcquisitionResult> RunEndpointAsync(
+        AcquisitionRunner runner,
+        EndpointPhase0Log log,
+        string endpointId,
+        CancellationToken ct)
+    {
+        try
+        {
+            return await runner.RunAsync(ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return AcquisitionResult.Stopped;
+        }
+        catch (Exception ex)
+        {
+            log.Error("client_endpoint_fatal", ex, new Dictionary<string, object?>
+            {
+                ["endpoint_id"] = endpointId,
+                ["reason"] = "unhandled_endpoint_exception",
+                ["error_type"] = ex.GetType().Name,
+            });
+            return AcquisitionResult.Failed;
+        }
+    }
+
+    private static Iec104ConnectionOptions BuildEndpointOptions(
+        ClientEndpointConfiguration endpoint,
+        ClientArguments cli)
+    {
+        ClientSignalConfiguration primarySignal = endpoint.Signals[0];
+        int typeId = primarySignal.ExpectedKind == ValueType.Digital
+            ? PointCatalog.DigitalTypeId
+            : PointCatalog.AnalogTypeId;
+        int runnerIoa = primarySignal.InformationObjectAddress is >= 0 and <= 65535
+            ? primarySignal.InformationObjectAddress
+            : 0;
+        var primaryPoint = new PointConfiguration(
+            new SignalId(endpoint.EndpointId, primarySignal.SignalId),
+            primarySignal.CommonAddress,
+            runnerIoa,
+            typeId,
+            primarySignal.ExpectedKind);
+
+        var options = new Iec104ConnectionOptions
+        {
+            Host = endpoint.Host,
+            Port = endpoint.Port,
+            Point = primaryPoint,
+            ConnectTimeout = TimeSpan.FromMilliseconds(cli.ConnectTimeoutMs),
+            StartDtTimeout = TimeSpan.FromMilliseconds(cli.ConnectTimeoutMs),
+            GiTimeout = TimeSpan.FromMilliseconds(cli.GiTimeoutMs),
+            T3KeepAlive = TimeSpan.FromSeconds(20),
+            MaxRetries = cli.MaxRetries,
+            RetryBaseDelay = TimeSpan.FromMilliseconds(cli.RetryBaseDelayMs),
+            RetryMaxDelay = TimeSpan.FromMilliseconds(cli.RetryMaxDelayMs),
+            MaxQueuedSamples = 100,
+        };
+        options.Validate();
+        return options;
     }
 
     private static bool TryParseArgs(
@@ -163,11 +241,7 @@ internal static class Program
         error = null;
         help = false;
 
-        string host = "127.0.0.1";
-        int port = 2404;
-        ValueType type = ValueType.Digital;
-        int ca = 1;
-        int ioa = 1001;
+        string? configPath = null;
         int connectTimeoutMs = 3000;
         int giTimeoutMs = 3000;
         int maxRetries = 3;
@@ -193,44 +267,14 @@ internal static class Program
             string value = args[++i];
             switch (name)
             {
-                case "--host":
-                    host = value;
-                    break;
-
-                case "--port":
-                    if (!TryParseInt(value, out port) || port is < 1 or > 65535)
+                case "--config":
+                    if (string.IsNullOrWhiteSpace(value))
                     {
-                        error = $"Invalid value for --port: '{value}'. Expected an integer between 1 and 65535.";
+                        error = "Invalid value for --config: path must not be empty.";
                         return false;
                     }
 
-                    break;
-
-                case "--type":
-                    if (!PointCatalog.TryParseValueType(value, out type))
-                    {
-                        error = $"Invalid value for --type: '{value}'. Expected 'digital' or 'analog'.";
-                        return false;
-                    }
-
-                    break;
-
-                case "--ca":
-                    if (!TryParseInt(value, out ca) || ca is < 1 or > 65535)
-                    {
-                        error = $"Invalid value for --ca: '{value}'. Expected an integer between 1 and 65535.";
-                        return false;
-                    }
-
-                    break;
-
-                case "--ioa":
-                    if (!TryParseInt(value, out ioa) || ioa is < 0 or > 65535)
-                    {
-                        error = $"Invalid value for --ioa: '{value}'. Expected an integer between 0 and 65535.";
-                        return false;
-                    }
-
+                    configPath = value;
                     break;
 
                 case "--connect-timeout-ms":
@@ -288,16 +332,14 @@ internal static class Program
                     break;
 
                 default:
-                    error = $"Unknown option '{name}'.";
+                    error = $"Unknown option '{name}'. Endpoint/point options such as --host, --port, --type, --ca and --ioa are not supported; use --config <path>.";
                     return false;
             }
         }
 
-        if (string.IsNullOrWhiteSpace(host) ||
-            !IPAddress.TryParse(host, out IPAddress? address) ||
-            address.AddressFamily != AddressFamily.InterNetwork)
+        if (configPath is null)
         {
-            error = $"Invalid value for --host: '{host}'. Expected an IPv4 address such as 127.0.0.1.";
+            error = "Missing required option '--config <path>'.";
             return false;
         }
 
@@ -308,11 +350,7 @@ internal static class Program
         }
 
         parsed = new ClientArguments(
-            host,
-            port,
-            type,
-            ca,
-            ioa,
+            configPath,
             connectTimeoutMs,
             giTimeoutMs,
             maxRetries,
@@ -326,11 +364,7 @@ internal static class Program
         => int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out value);
 
     private sealed record ClientArguments(
-        string Host,
-        int Port,
-        ValueType Type,
-        int CommonAddress,
-        int InformationObjectAddress,
+        string ConfigPath,
         int ConnectTimeoutMs,
         int GiTimeoutMs,
         int MaxRetries,

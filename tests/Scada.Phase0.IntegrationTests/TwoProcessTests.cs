@@ -26,11 +26,45 @@ public class TwoProcessTests
             $"{what}: stderr contains an unhandled exception.{Environment.NewLine}{result.Describe()}");
     }
 
+    private static string WriteDigitalClientConfig(TempDir configDir, int port)
+    {
+        string path = Path.Combine(configDir.Path, "scada-client.config.json");
+        File.WriteAllText(
+            path,
+            $$"""
+            {
+              "schemaVersion": 1,
+              "endpoints": [
+                {
+                  "endpointId": "RTU-001",
+                  "host": "127.0.0.1",
+                  "port": {{port.ToString(CultureInfo.InvariantCulture)}},
+                  "signals": [
+                    {
+                      "signalId": "RTU-001.FEEDER-01.BREAKER.STATUS",
+                      "displayName": "Feeder 01 Breaker Status",
+                      "expectedKind": "digital",
+                      "commonAddress": 1,
+                      "informationObjectAddress": 1001,
+                      "acceptedTypeIds": [30],
+                      "enabled": true
+                    }
+                  ]
+                }
+              ]
+            }
+            """);
+        return path;
+    }
+
     private static void AssertDigitalSampleLine(SampleLine sample)
     {
-        Assert.Equal("RTU-001", sample.Rtu);
-        Assert.Equal("FEEDER-01.BREAKER.STATUS", sample.Point);
+        Assert.Equal("RTU-001", sample.EndpointId);
+        Assert.Equal("RTU-001.FEEDER-01.BREAKER.STATUS", sample.SignalId);
+        Assert.Equal("Feeder 01 Breaker Status", sample.DisplayName);
         Assert.Equal("Digital", sample.Type);
+        Assert.Equal("1", sample.CommonAddress);
+        Assert.Equal("1001", sample.InformationObjectAddress);
         Assert.True(sample.Value is "True" or "False", $"unexpected digital value '{sample.Value}' in: {sample.Raw}");
         Assert.Equal("Good", sample.Quality);
         Assert.True(ConsoleOutput.IsWellFormedTimestamp(sample.Src), $"src timestamp '{sample.Src}' must be yyyy-MM-ddTHH:mm:ss.fffZ in: {sample.Raw}");
@@ -43,7 +77,9 @@ public class TwoProcessTests
     public async Task TwoProcess_DigitalFlow_ConnectsReceivesInitialAndChangedValues_AndWritesNoFiles()
     {
         using var work = new TempDir("two-process-flow");
+        using var configDir = new TempDir("two-process-flow-config");
         int port = Wait.GetFreePort();
+        string clientConfig = WriteDigitalClientConfig(configDir, port);
 
         await using var sim = ProcessRunner.Start(
             ProcessRunner.Simulator,
@@ -63,9 +99,7 @@ public class TwoProcessTests
         await using var client = ProcessRunner.Start(
             ProcessRunner.Client,
             work.Path,
-            "--host", "127.0.0.1",
-            "--port", PortText(port),
-            "--type", "digital",
+            "--config", clientConfig,
             "--max-retries", "3",
             "--retry-base-delay-ms", "100",
             "--retry-max-delay-ms", "300",
@@ -138,7 +172,9 @@ public class TwoProcessTests
     public async Task TwoProcess_SimulatorOutage_ClientReconnects_AndResumesDeliveringSamples()
     {
         using var work = new TempDir("two-process-reconnect");
+        using var configDir = new TempDir("two-process-reconnect-config");
         int port = Wait.GetFreePort();
+        string clientConfig = WriteDigitalClientConfig(configDir, port);
 
         await using var sim = ProcessRunner.Start(
             ProcessRunner.Simulator,
@@ -160,9 +196,7 @@ public class TwoProcessTests
         await using var client = ProcessRunner.Start(
             ProcessRunner.Client,
             work.Path,
-            "--host", "127.0.0.1",
-            "--port", PortText(port),
-            "--type", "digital",
+            "--config", clientConfig,
             "--max-retries", "6",
             "--retry-base-delay-ms", "150",
             "--retry-max-delay-ms", "300",
@@ -224,14 +258,14 @@ public class TwoProcessTests
     public async Task TwoProcess_NoServerListening_ClientExhaustsRetries_Exits2_WithObservableAttempts()
     {
         using var work = new TempDir("two-process-exhaust");
+        using var configDir = new TempDir("two-process-exhaust-config");
         int port = Wait.GetFreePort(); // reserve and release: nothing listens on this port
+        string clientConfig = WriteDigitalClientConfig(configDir, port);
 
         await using var client = ProcessRunner.Start(
             ProcessRunner.Client,
             work.Path,
-            "--host", "127.0.0.1",
-            "--port", PortText(port),
-            "--type", "digital",
+            "--config", clientConfig,
             "--max-retries", "2",
             "--retry-base-delay-ms", "50",
             "--retry-max-delay-ms", "100",
@@ -268,6 +302,7 @@ public class TwoProcessTests
     public async Task TwoProcess_MalformedRawServer_ClientExits2_WithoutSampleOrCrash()
     {
         using var work = new TempDir("two-process-malformed");
+        using var configDir = new TempDir("two-process-malformed-config");
 
         int connectionNumber = 0;
         await using var fake = new RawTcpTestServer(async (stream, ct) =>
@@ -286,9 +321,7 @@ public class TwoProcessTests
         await using var client = ProcessRunner.Start(
             ProcessRunner.Client,
             work.Path,
-            "--host", "127.0.0.1",
-            "--port", PortText(fake.Port),
-            "--type", "digital",
+            "--config", WriteDigitalClientConfig(configDir, fake.Port),
             "--max-retries", "1",
             "--retry-base-delay-ms", "50",
             "--retry-max-delay-ms", "100",

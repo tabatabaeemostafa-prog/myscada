@@ -20,11 +20,17 @@ internal sealed class SampleLine
 
     public IReadOnlyDictionary<string, string> Fields { get; }
 
-    public string Rtu => Fields["rtu"];
+    public string EndpointId => Fields["endpoint_id"];
 
-    public string Point => Fields["point"];
+    public string SignalId => Fields["signal_id"];
+
+    public string DisplayName => Fields["display_name"];
 
     public string Type => Fields["type"];
+
+    public string CommonAddress => Fields["common_address"];
+
+    public string InformationObjectAddress => Fields["information_object_address"];
 
     public string Value => Fields["value"];
 
@@ -56,6 +62,8 @@ internal sealed class StateLine
 
     public IReadOnlyDictionary<string, string> Fields { get; }
 
+    public string EndpointId => Fields["endpoint_id"];
+
     public string State => Fields["state"];
 
     public string Attempt => Fields["attempt"];
@@ -68,15 +76,18 @@ internal sealed class StateLine
 /// <summary>
 /// Strict parser/validator for console-client stdout. The contract allows only two line shapes, with fixed field
 /// order and no extra text:
-/// <c>SAMPLE|rtu=...|point=...|type=...|value=...|quality=...|src=...Z|recv=...Z|state=...|reason=...</c> and
-/// <c>STATE|state=...|attempt=...|reason=...</c>.
+/// <c>SAMPLE|endpoint_id=...|signal_id=...|display_name=...|type=...|common_address=...|information_object_address=...|value=...|quality=...|src=...Z|recv=...Z|state=...|reason=...</c>
+/// and <c>STATE|endpoint_id=...|state=...|attempt=...|reason=...</c>.
 /// </summary>
 internal sealed class ConsoleOutput
 {
     private static readonly string[] SampleKeys =
-        ["rtu", "point", "type", "value", "quality", "src", "recv", "state", "reason"];
+    [
+        "endpoint_id", "signal_id", "display_name", "type", "common_address", "information_object_address",
+        "value", "quality", "src", "recv", "state", "reason",
+    ];
 
-    private static readonly string[] StateKeys = ["state", "attempt", "reason"];
+    private static readonly string[] StateKeys = ["endpoint_id", "state", "attempt", "reason"];
 
     private static readonly Regex TimestampPattern =
         new(@"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$", RegexOptions.CultureInvariant | RegexOptions.Compiled);

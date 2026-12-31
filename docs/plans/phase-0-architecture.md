@@ -25,17 +25,17 @@
 | Digital | `SignalId("RTU-001","FEEDER-01.BREAKER.STATUS")` | 1 | 1001 | `M_SP_TB_1 = 30` | bool |
 | Analog | `SignalId("RTU-001","FEEDER-01.CURRENT_A")` | 1 | 1001 | `M_ME_TF_1 = 36` | float/double |
 
-- **انتخاب Point:** با `--type digital|analog` در هر دو Process؛ CA/IOA از CLI (پیش‌فرض 1/1001) با PointConfiguration.
+- **انتخاب Point:** در Simulator Legacy با `--type digital|analog` و CA/IOA پیش‌فرض؛ در Client جدید فقط از طریق `config/scada-client.config.json` (چند Endpoint/چند Signal) طبق `ADR-0004`. مدل تک‌Point و `Iec104ClientAdapter` برای سازگاری و تست‌های موجود حفظ شده‌اند.
 - **زمان:** `TimeProvider` (از BCL) تزریق می‌شود؛ Source از CP56Time2a، Receive از TimeProvider؛ تمام مقادیر UTC.
 
 ## ۳. ساختار Solution و مسئولیت پروژه‌ها
 
 ```text
 src/Scada.Phase0.sln
-src/Scada.Core/                 قراردادها، AcquisitionRunner، Formatter، CLI parser مشترک — بدون lib60870
-src/Scada.Protocol.Iec104/      Adapter کلاینت، Mapper، SignalServer — تنها پروژه دارای lib60870.NET
+src/Scada.Core/                 قراردادها، AcquisitionRunner، Formatter، Config/Validator کلاینت — بدون lib60870
+src/Scada.Protocol.Iec104/      Adapter کلاینت، EndpointClient/Decoder چند-Signal، Mapper، SignalServer — تنها پروژه دارای lib60870.NET
 src/Scada.RtuSimulator/         برنامه Executable نقش IEC104 Server (Outstation)
-src/Scada.ConsoleClient/        برنامه Executable نقش IEC104 Client (Master)
+src/Scada.ConsoleClient/        برنامه Executable نقش IEC104 Client (Master) Config-Driven
 tests/Scada.Protocol.Iec104.Tests/
 tests/Scada.Phase0.IntegrationTests/
 ```
@@ -86,7 +86,7 @@ public interface ISignalClient : IAsyncDisposable {
 }
 ```
 
-- `ISignalClient` هیچ متد Command/Write/Setpoint ندارد؛ `Iec104ClientAdapter` تنها پیاده‌سازی آن است و هیچ API عمومی Command را حتی به‌صورت internal-exposed ارائه نمی‌دهد.
+- `ISignalClient` هیچ متد Command/Write/Setpoint ندارد؛ `Iec104ClientAdapter` پیاده‌سازی تک‌Point و `Iec104EndpointClient` پیاده‌سازی Config-Driven چند-Signal (طبق `ADR-0004`) هستند و هیچ API عمومی Command را حتی به‌صورت internal-exposed ارائه نمی‌دهند.
 - `Iec104ClientAdapter`: پوشش `lib60870.Connection`؛ نگاشت رویدادهای received ASDU به `SignalSample`، مدیریت STARTDT/STOPDT، Test/Keepalive طبق T3، Timeout اتصال/STARTDT، و لغو با `CancellationToken`. Callbackهای کتابخانه در صف محدود (`MaxQueuedSamples`) به Async جریان تبدیل می‌شوند تا Backpressure و عدم انفجار حافظه حفظ شود؛ در صورت پر شدن صف، Sample جدید Drop و Log می‌شود.
 - `Iec104AsduMapper`: فقط TypeID 30 و 36 برای CA/IOA پیکربندی‌شده؛ Decode/Encode دوطرفه؛ Quality bits (IV→Invalid، NT→NotTopical، SB→Substituted، BL→Blocked، OV→Overflow)؛ CP56Time2a→UTC؛ COT: GI اولیه→`Initial`، GIهای بعدی→`Interrogated`، Spontaneous→`Spontaneous`، Periodic→`Periodic`، سایر→`Unknown`. هر ASDU نامعتبر/بریده/TypeID ناشناس یا CA/IOA غیرمنتظره با `TryDecode=false` و Log رد می‌شود و هرگز Exception به بالای مرز Adapter نمی‌رسد.
 - `Iec104SignalServer`: پوشش `lib60870.Server`؛ سه Callback ثبت می‌شود: `InterrogationHandler` (فقط GI معتبر: `C_IC_NA_1`، COT=ACTIVATION، Test=false، Negative=false، CA منطبق، QOI=20؛ سایر فراخوانی‌ها از جمله DEACTIVATION و TypeID 105 با Log `interrogation_rejected` رد می‌شوند)، `ASDUHandler` (ثبت TypeID در تاریخچه محدود ۶۴تایی، Log با throttle و رد بدون Echo/تأیید) و `ConnectionEventHandler` (پاک‌کردن اتصال فعال در INACTIVE/CLOSED). هیچ Command Handler ثبت نمی‌شود و هیچ مسیر تغییر وضعیت از ورودی شبکه وجود ندارد. مقدار جاری با Timer/TimeProvider بر اساس `--interval-ms` به‌صورت Deterministic تغییر می‌کند (Digital toggle، Analog = initial + (tick%4)×1.0) و با COT=Spontaneous و CP56Time2a فقط به اتصال فعال ارسال می‌شود. ارسال‌ها با یک قفل ارسال (جدا از قفل وضعیت) سریال می‌شوند، اتصال فعال پیش از پاسخ GI ثبت می‌شود و اگر مقدار حین پاسخ GI تغییر کند، آخرین مقدار بلافاصله به‌صورت Spontaneous ارسال می‌شود. هر `Start` یک نمونه تازه `Server` می‌سازد (کتابخانه امکان Restart نمونه قبلی را ندارد).
@@ -121,12 +121,12 @@ public interface ISignalClient : IAsyncDisposable {
 ## ۸. CLI، خروجی Console و Exit Codes
 
 - **Simulator:** `--port` (پیش‌فرض 2404)، `--bind` (پیش‌فرض `127.0.0.1`)، `--type digital|analog`، `--interval-ms`، `--initial`، `--quality` (نام/عدد Flag)، `--drop-after-ms`، `--restore-after-ms`، `--run-for-ms`. `--drop-after-ms` اتصال(های) فعال را می‌بندد و تا `--restore-after-ms` اتصال جدید نمی‌پذیرد؛ سپس Listening را از سر می‌گیرد.
-- **Client:** `--host`، `--port`، `--type`، `--ca`، `--ioa`، `--connect-timeout-ms`، `--gi-timeout-ms`، `--max-retries`، `--retry-base-delay-ms`، `--retry-max-delay-ms`، `--run-for-ms` (نامشخص = تا Ctrl+C). همچنین `--ca`/`--ioa` باید با PointConfiguration تعریف‌شده سازگار باشند.
+- **Client:** فقط `--config <path>` (اجباری) به‌همراه `--connect-timeout-ms`، `--gi-timeout-ms`، `--max-retries`، `--retry-base-delay-ms`، `--retry-max-delay-ms`، `--run-for-ms` (نامشخص = تا Ctrl+C) و `--help`. گزینه‌های `--host`، `--port`، `--type`، `--ca` و `--ioa` حذف شده‌اند و با Exit 64 رد می‌شوند؛ آدرس/نوع Signalها فقط از Config کلاینت خوانده می‌شود (`ADR-0004`).
 - **Arg parsing:** نام ناشناس، مقدار مفقود، عدد غیرمعتبر یا Timeout غیرمثبت → پیام Usage روی `stderr` و Exit **64**؛ هر خطای Runtime → Exit 1 (به‌جز موارد زیر).
 - **Exit Codes:** Client: `0` پایان تمیز/Stopped، `2` اتمام MaxRetries (Failed)، `64` آرگومان نامعتبر. Simulator: `0` پایان تمیز، `1` خطای Runtime، `64` آرگومان نامعتبر.
-- **Console stdout (قطعی):** فقط دو قالب زیر با `InvariantCulture`، UTC با فرمت `yyyy-MM-ddTHH:mm:ss.fffZ`، ترتیب فیلدها ثابت:
-  - `SAMPLE|rtu=...|point=...|type=Digital|value=True|quality=Good|src=...Z|recv=...Z|state=Connected|reason=Initial`
-  - `STATE|state=Connecting|attempt=1|reason=connecting`
+- **Console stdout (قطعی):** فقط دو قالب زیر با `InvariantCulture`، UTC با فرمت `yyyy-MM-ddTHH:mm:ss.fffZ`، ترتیب فیلدها ثابت (قرارداد جدید کلاینت Config-Driven طبق `ADR-0004`؛ `ConsoleFormatter.FormatSample`/`FormatState` قدیمی برای سازگاری حفظ شده‌اند):
+  - `SAMPLE|endpoint_id=...|signal_id=...|display_name=...|type=Digital|common_address=1|information_object_address=1001|value=True|quality=Good|src=...Z|recv=...Z|state=Connected|reason=Initial`
+  - `STATE|endpoint_id=...|state=Connecting|attempt=1|reason=connecting`
 - Quality چند Flag با `,` یا نام `Good`؛ Sample فقط با CP56Time2a معتبر (پرچم IV صفر، فیلدهای تاریخ/ساعت معتبر، سال 2000..2127) پذیرفته می‌شود؛ ASDU با Timestamp ناموجود/نامعتبر یا مقدار Analog غیرمتناهی (NaN/±Infinity) به‌جای ساخت Sample جعلی با Log `asdu_rejected` رد می‌شود. مقدار Analog باید در محدوده Short Float (TypeID 36) قابل نمایش باشد؛ در غیر این صورت CLI با Exit 64 و `SetSignal`/Mapper با `ArgumentException` رد می‌کنند.
 
 ## ۹. Failure Matrix

@@ -33,6 +33,44 @@ public static class ConsoleFormatter
             "|reason=", SanitizeReason(reason));
     }
 
+    /// <summary>
+    /// Formats one endpoint-scoped sample of the config-driven console client. The endpoint, signal identity,
+    /// display name and configured IEC 104 address are carried explicitly so signals from multiple endpoints and
+    /// multiple common addresses stay unambiguous.
+    /// </summary>
+    public static string FormatClientSample(
+        string endpointId,
+        ClientSignalConfiguration signal,
+        SignalSample sample)
+    {
+        ArgumentNullException.ThrowIfNull(signal);
+        ArgumentNullException.ThrowIfNull(sample);
+
+        SignalValue value = sample.Value;
+        return string.Concat(
+            "SAMPLE|endpoint_id=", Sanitize(endpointId),
+            "|signal_id=", Sanitize(signal.SignalId),
+            "|display_name=", Sanitize(signal.DisplayName),
+            "|type=", value.Type.ToString(),
+            "|common_address=", signal.CommonAddress.ToString(CultureInfo.InvariantCulture),
+            "|information_object_address=", signal.InformationObjectAddress.ToString(CultureInfo.InvariantCulture),
+            "|value=", value.ToDisplayString(),
+            "|quality=", sample.Quality.ToDisplayString(),
+            "|src=", FormatTimestamp(sample.SourceTimestamp),
+            "|recv=", FormatTimestamp(sample.ReceiveTimestamp),
+            "|state=", sample.CommunicationState.ToString(),
+            "|reason=", sample.ChangeReason.ToString());
+    }
+
+    public static string FormatClientState(string endpointId, CommunicationState state, int attempt, string reason)
+    {
+        return string.Concat(
+            "STATE|endpoint_id=", Sanitize(endpointId),
+            "|state=", state.ToString(),
+            "|attempt=", attempt.ToString(CultureInfo.InvariantCulture),
+            "|reason=", SanitizeReason(reason));
+    }
+
     private static string FormatTimestamp(DateTimeOffset timestamp)
         => timestamp.ToUniversalTime().UtcDateTime.ToString(TimestampFormat, CultureInfo.InvariantCulture);
 

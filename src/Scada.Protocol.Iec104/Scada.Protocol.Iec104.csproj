@@ -18,4 +18,9 @@
     <ProjectReference Include="..\Scada.Core\Scada.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="Scada.Simulator.Tests" />
+    <InternalsVisibleTo Include="Scada.Phase0.IntegrationTests" />
+  </ItemGroup>
+
 </Project>

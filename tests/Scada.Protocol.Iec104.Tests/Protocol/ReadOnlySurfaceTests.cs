@@ -45,6 +45,20 @@ public class ReadOnlySurfaceTests
     }
 
     [Fact]
+    public void Iec104EndpointClientAndDecoder_PublicSurfaces_ExposeNoCommandOrWriteMethod()
+    {
+        var endpointMethods = typeof(Iec104EndpointClient)
+            .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+            .Where(m => !m.IsSpecialName);
+        var decoderMethods = typeof(Iec104ClientDecoder)
+            .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+            .Where(m => !m.IsSpecialName);
+
+        Assert.DoesNotContain(endpointMethods, m => IsForbidden(m.Name));
+        Assert.DoesNotContain(decoderMethods, m => IsForbidden(m.Name));
+    }
+
+    [Fact]
     public void ScadaCore_DoesNotReferenceTheIec104ProtocolLibrary()
     {
         var referenced = typeof(SignalId).Assembly.GetReferencedAssemblies();
